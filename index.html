@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Myeloid Atlas Explorer</title>
+<meta name="description" content="Interactive explorer of curated bone-marrow (BM25) and blood (PBMC4) single-cell atlases of clonal haematopoiesis and myeloid neoplasms: genes, cytokine responses, cell types and donor-level results.">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Myeloid Atlas Explorer</h1>
+    <span class="sub">clonal haematopoiesis &amp; myeloid neoplasms · single-cell</span>
+  </div>
+  <div class="atlas-switch" role="radiogroup" aria-label="Atlas">
+    <button data-atlas="BM25" role="radio" aria-checked="true" title="BM25: 2.5 million bone-marrow / CD34+ progenitor cells from 25 studies">Bone marrow <small>BM25</small></button>
+    <button data-atlas="PBMC4" role="radio" aria-checked="false" title="PBMC4: 274,000 blood immune cells from 4 studies">Blood <small>PBMC4</small></button>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button data-tab="explore" class="active">Explore</button>
+    <button data-tab="compare">Compare</button>
+    <button data-tab="results">Results: donor level</button>
+    <button data-tab="chcell">CH: cell level</button>
+    <button data-tab="about">About</button>
+    <button id="theme" title="Toggle light/dark" aria-label="Toggle theme">◐</button>
+  </nav>
+</header>
+
+<div id="loading" class="loading">Loading atlas…</div>
+
+<main>
+<!-- ── Explore ─────────────────────────────────────────── -->
+<section id="tab-explore" class="tab active">
+  <aside class="controls">
+    <div class="intro" id="intro">
+      <b>Start here.</b> <b>Bone marrow (BM25)</b>: 2.5 million cells from 25 studies; <b>Blood (PBMC4)</b>: 274,000 cells from 4 studies.
+      Each dot is one cell, on a 2-D map where similar cells sit close together. Colours show the cell type (legend on the right);
+      choose another colouring, search a gene, or pick a cytokine response.
+      <span id="intro-mouse">Scroll to zoom, drag to pan, <kbd>Shift</kbd>+drag to lasso a group of cells.</span>
+      <span id="intro-touch" hidden>Pinch to zoom, drag to pan, press and hold then drag to lasso.</span>
+      <button class="link" id="intro-close">Hide</button>
+    </div>
+    <button id="split" class="split-btn" aria-pressed="false">Split view: compare two colourings</button>
+    <label id="link-zoom-wrap" class="inline" hidden><input type="checkbox" id="link-zoom" checked> Link zoom and pan of the two maps</label>
+    <label>Map
+      <select id="emb"><option value="global">Whole atlas (UMAP)</option></select>
+    </label>
+    <label>Colour by <span class="split-only muted">(left map)</span>
+      <select id="colour"></select>
+    </label>
+    <label>Gene
+      <input id="gene" list="gene-list" placeholder="e.g. CD34, IL1B, MPL" autocomplete="off">
+      <datalist id="gene-list"></datalist>
+      <small id="gene-note" class="muted"></small>
+    </label>
+    <label><span>Cytokine response <span class="hint" title="How strongly each cell shows the genes that its cell type switches on after this cytokine (huCIRA signatures), relative to other cells of the same type. Descriptive only: the paper's tests are made on donors, not cells.">?</span></span>
+      <select id="cytokine"><option value="">— choose —</option></select>
+    </label>
+    <label><span>Response module <span class="hint" title="The huCIRA paper's groups of highly similar cytokine responses (e.g. Interferon response: IL-12, IFN-α1/β/ω/γ; γc cytokines: IL-2, IL-7, IL-15), the same in every cell type; other cytokines are shown singly. Score per cell, relative to other cells of the same type.">?</span></span>
+      <select id="module"><option value="">— choose —</option></select>
+    </label>
+    <details class="filters" open>
+      <summary>Filter cells <span id="filter-count" class="muted"></span></summary>
+      <div id="filters"></div>
+      <button id="filter-reset" class="small">Clear filters</button>
+    </details>
+    <label>Point size <input id="psize" type="range" min="1" max="8" step="0.5" value="2.5"></label>
+  </aside>
+
+  <div class="maps">
+    <div class="plot-wrap" id="mapA">
+      <span class="map-chip"></span>
+      <canvas></canvas>
+      <div class="tooltip" hidden></div>
+      <div class="plot-caption"></div>
+      <button id="reset-view" class="small floating">Reset view</button>
+    </div>
+    <div class="plot-wrap" id="mapB" hidden>
+      <div class="mapbar">
+        <select id="colourB" aria-label="Right map: colour by"></select>
+        <input id="geneB" list="gene-list" placeholder="gene" aria-label="Right map: gene" autocomplete="off">
+        <select id="cytokineB" aria-label="Right map: cytokine response"></select>
+        <select id="moduleB" aria-label="Right map: response module"></select>
+      </div>
+      <span class="map-chip"></span>
+      <canvas></canvas>
+      <div class="tooltip" hidden></div>
+      <div class="plot-caption"></div>
+    </div>
+  </div>
+
+  <aside class="legend-panel">
+    <div id="selection" hidden>
+      <h3>Lasso selection <button class="link" id="sel-clear">clear</button></h3>
+      <div id="sel-summary"></div>
+    </div>
+    <p class="legend-head" id="legend-headA" hidden>Left map</p>
+    <h3 id="legend-title">Legend</h3>
+    <div id="legend"></div>
+    <div id="legendB-wrap" hidden>
+      <p class="legend-head">Right map</p>
+      <h3 id="legend-titleB"></h3>
+      <div id="legendB"></div>
+    </div>
+  </aside>
+</section>
+
+<!-- ── Compare ─────────────────────────────────────────── -->
+<section id="tab-compare" class="tab">
+  <div class="card">
+    <h2>Dot plot: genes across cell groups</h2>
+    <p class="muted">Dot size = % of cells in the group with any expression; colour = mean expression, scaled within each gene (darkest = the group where that gene is highest). Respects the cell filters set in Explore.</p>
+    <div class="row">
+      <label>Genes <input id="dot-genes" placeholder="CD34, PROM1, MPO, CD14, CD3E"></label>
+      <label>Preset <select id="dot-preset"><option value="">—</option></select></label>
+      <label>Group by <select id="dot-group"></select></label>
+      <button id="dot-go">Draw</button>
+    </div>
+    <div id="dot-plot" class="chart"></div>
+  </div>
+  <div class="card">
+    <h2>Distribution of one feature</h2>
+    <div class="row">
+      <label>Feature <select id="dist-kind"><option value="gene">Gene</option><option value="cytokine">Cytokine response</option><option value="module">Response module</option></select></label>
+      <label>Name <input id="dist-name" list="gene-list" placeholder="IL1B"></label>
+      <label>Group by <select id="dist-group"></select></label>
+      <label>Only cell type <select id="dist-ct"><option value="">all</option></select></label>
+      <button id="dist-go">Draw</button>
+    </div>
+    <div id="dist-plot" class="chart"></div>
+  </div>
+  <div class="card">
+    <h2>Do automatic labels agree with the curated cell types?</h2>
+    <p class="muted">Rows: curated Level 2 cell types. Columns: labels from another source. Each row sums to 100%.</p>
+    <div class="row">
+      <label>Compare with <select id="xt-field"></select></label>
+      <button id="xt-go">Draw</button>
+    </div>
+    <div id="xt-plot" class="chart tall"></div>
+  </div>
+</section>
+
+<!-- ── Results ─────────────────────────────────────────── -->
+<section id="tab-results" class="tab">
+  <div class="card note">
+    <b>How to read these results.</b> Each test compares <i>donors</i> (not cells): a cytokine-response score is computed per donor and cell type,
+    patients are compared with healthy donors <i>from the same study</i>, and studies are pooled by meta-analysis.
+    The effect is Hedges' g: g = 1 means the patients' average lies one healthy-donor standard deviation above the healthy average.
+    q is the false-discovery-rate adjusted p (q &lt; 0.1 highlighted). These results are shared by both atlases.
+    For the original cell-level analysis of the clonal haematopoiesis cohort, see the <b>CH: cell level</b> tab.
+  </div>
+  <div class="card">
+    <h2>Cytokine signatures: disease vs healthy</h2>
+    <div class="row">
+      <label>Comparison <select id="r-group"></select></label>
+      <label>Cell type <select id="r-ct"></select></label>
+      <label><input type="checkbox" id="r-sig"> only q &lt; 0.1</label>
+    </div>
+    <p class="muted rule"><span class="nt" title="&lt; 100 cells per donor in an arm (not tested)">n.t.</span> = not tested: a comparison × cell type is tested (and enters the FDR correction) only if donors hold a median of ≥ 100 cells of that type in each arm; otherwise its effect is shown in grey without a q value.</p>
+    <p class="muted" id="r-nt"></p>
+    <div id="r-bar" class="chart"></div>
+    <div class="row"><label>Cytokine for study-level forest plot <select id="r-cyto"></select></label></div>
+    <div id="r-forest" class="chart short"></div>
+  </div>
+  <div class="card">
+    <h2>Response modules across comparisons</h2>
+    <div class="row"><label>Cell type <select id="m-ct"></select></label></div>
+    <div id="m-heat" class="chart"></div>
+  </div>
+  <div class="card">
+    <h2>Cell-type composition (propeller)</h2>
+    <div class="row"><label>Contrast <select id="p-con"></select></label></div>
+    <div id="p-bar" class="chart"></div>
+  </div>
+  <div class="card">
+    <h2>Studies in the atlases</h2>
+    <div id="studies" class="table-wrap"></div>
+  </div>
+</section>
+
+<!-- ── CH: cell level ──────────────────────────────────── -->
+<section id="tab-chcell" class="tab">
+  <div class="card note">
+    <b>Cell-level analysis — exploratory.</b> This is the original huCIRA analysis of the Heimlich 2024 blood cohort of clonal haematopoiesis
+    (8 TET2 and 9 DNMT3A carriers vs 7 healthy donors). Here every <i>cell</i> is treated as an independent sample and significance comes from
+    gene-set enrichment (GSEA). Because cells of one person are not independent, this inflates significance: on random splits of healthy donors,
+    the same approach called 26% of tests significant, against 0.4% for the donor-level test. Use this view to see where signals point;
+    the <b>Results: donor level</b> tab is the basis of the paper's statistics.
+  </div>
+  <div class="card">
+    <h2>Cytokine responses by cell type (cell level)</h2>
+    <p class="muted">NES (normalised enrichment score): &gt; 0 = signature genes are higher in carriers' cells, &lt; 0 = lower. • = FDR q &lt; 0.05.
+    Rows are ordered by the project's <b>response modules</b>: the huCIRA paper's groups of highly similar cytokines (Oesinghaus et al. 2025,
+    Supplementary Table 11; e.g. Interferon response, γc cytokines, type 2), the same in every cell type (grouped rows show the group after the
+    cytokine); other cytokines are listed singly. The cell type chosen is shown in bold and used for the charts below. Click a square to list its leading genes.</p>
+    <div class="row">
+      <label>Comparison <select id="c-con"><option value="CH_TET2 vs healthy">TET2 carriers vs healthy</option><option value="CH_DNMT3A vs healthy">DNMT3A carriers vs healthy</option></select></label>
+      <label>Donors <select id="c-sex"><option value="all">all</option><option value="women">women only</option><option value="men">men only</option></select></label>
+      <label>Signature genes <select id="c-lfc"><option value="1">log fold change ≥ 1 (main)</option><option value="0.8">log fold change ≥ 0.8</option></select></label>
+      <label>Cell type <select id="c-ct"></select></label>
+      <label><input type="checkbox" id="c-sig"> only q &lt; 0.05</label>
+    </div>
+    <p class="muted" id="c-cells"></p>
+    <div id="c-heat" class="chart tall"></div>
+    <div id="c-genes" class="table-wrap"></div>
+  </div>
+  <div class="card">
+    <h2 id="c-bar-title">One cell type</h2>
+    <p class="muted">Same comparison, the cell type chosen above; bars coloured by huCIRA highly similar cytokine group (grey = single cytokines), faded = q ≥ 0.05.</p>
+    <div id="c-bar" class="chart"></div>
+  </div>
+  <div class="card">
+    <h2>Forest plot</h2>
+    <p class="muted">Left: cell-level NES for all donors, women and men (filled = q &lt; 0.05). GSEA gives no confidence interval, so points have no
+    error bars. Right: the donor-level effect (Hedges' g, 95% CI; blue = q &lt; 0.1), all donors. Uses the signature threshold chosen above.</p>
+    <div class="row">
+      <label>Comparison <select id="f-con"><option value="CH_TET2 vs healthy">TET2 carriers vs healthy</option><option value="CH_DNMT3A vs healthy">DNMT3A carriers vs healthy</option></select></label>
+      <label>Rows <select id="f-mode"><option value="cyto">cytokines, in one cell type</option><option value="ct">cell types, for one cytokine</option></select></label>
+      <label id="f-ct-wrap">Cell type <select id="f-ct"></select></label>
+      <label id="f-cyto-wrap" hidden>Cytokine <select id="c-cyto"></select></label>
+    </div>
+    <div id="c-forest" class="chart"></div>
+  </div>
+  <div class="card">
+    <h2>Cell level vs donor level, same comparison</h2>
+    <p class="muted">For the selected comparison, cell type and signature threshold (all donors). Left: cell-level NES and q. Right: the donor-level
+    effect size (Hedges' g) and q from the <b>Results: donor level</b> tab. Signals usually point the same way, but with 7–9 donors per group
+    only large donor-level effects reach significance.</p>
+    <div id="c-cmp" class="chart"></div>
+    <div id="c-cmp-table" class="table-wrap"></div>
+  </div>
+</section>
+
+<!-- ── About ───────────────────────────────────────────── -->
+<section id="tab-about" class="tab prose">
+  <h2>About this explorer</h2>
+  <p>This site shows two curated single-cell RNA-seq atlases assembled from public studies of clonal haematopoiesis (CH), myelodysplastic neoplasms (MDS),
+  MDS/MPN overlap neoplasms, chronic myelomonocytic leukaemia (CMML), myeloproliferative neoplasms and acute myeloid leukaemia (AML), with healthy donors.</p>
+  <ul>
+    <li><b>BM25</b> — bone marrow and CD34<sup>+</sup> progenitor samples from 25 studies.</li>
+    <li><b>PBMC4</b> — peripheral blood mononuclear cells from 4 studies, including a CH cohort with TET2 and DNMT3A carriers.</li>
+  </ul>
+  <h3>What you are looking at</h3>
+  <ul>
+    <li><b>A subsample of cells.</b> To keep the site fast, each atlas shows a stratified subsample (every curated cell type × study is represented; rare types are kept whole). Counts in the legend refer to the subsample.</li>
+    <li><b>Level 1 / Level 2 labels</b> are the curated lineages and sub-states used in the paper, assigned from marker genes per cluster and lineage-specific re-embedding.</li>
+    <li><b>Two kinds of results.</b> <i>Results: donor level</i> compares donors (the paper's analysis). <i>CH: cell level</i> shows the original
+    cell-level huCIRA analysis of the clonal haematopoiesis cohort, for exploration.</li>
+    <li><b>CellTypist</b> labels (four reference models) and <b>author labels</b> are shown for comparison.</li>
+    <li><b>Gene expression</b> is shown on a log scale (log1p of counts per 10,000; 0 = not detected), quantised to 256 levels. Every gene detected in at least 0.1% of the displayed cells is included: 20,865 genes for the bone marrow atlas and 18,845 for the blood atlas.</li>
+    <li><b>Cytokine responses</b> use the Human Cytokine Dictionary (huCIRA) signatures: genes that a given cell type switches on after a given cytokine. For each cell whose type has signatures, the score is the average expression of the signature genes minus that of matched control genes, standardised within the cell type. Grey cells have no signature for that cytokine.</li>
+    <li><b>Response modules</b> follow the huCIRA paper's groups of highly similar cytokines (Oesinghaus et al. 2025, Supplementary Table 11):
+    Interferon response (IL-12, IFN-α1, IFN-β, IFN-ω, IFN-γ), γc cytokines (IL-2, IL-7, IL-15), type 2 (IL-4, IL-13) and OSM/IL-17C/IGF-1.
+    The groups are fixed across cell types and a module is scored from whichever members have a signature in that cell type; every other
+    cytokine is shown singly. Modules are listed in the order of the paper's broader consensus groups (Supplementary Table 10).</li>
+  </ul>
+  <h3>Important caveats</h3>
+  <ul>
+    <li>Per-cell scores are descriptive. Cells from one person are not independent, so the paper's statistics are computed per donor (Results tab).</li>
+    <li>Studies differ in tissue, cell sorting and chemistry. Comparisons across studies mix disease with batch; compare conditions within a study.</li>
+    <li>Donor-level tests need enough cells: a comparison × cell type is tested (reported with a q value and included in the FDR correction) only if the donor pseudobulks hold a median of ≥ 100 cells in each arm; others are marked <span class="nt" title="&lt; 100 cells per donor in an arm (not tested)">n.t.</span> and shown in grey as descriptive effects. The GSE285943 donor labelled ‘cytopenia (MF?)’ by the authors (diagnosis uncertain) is excluded from the donor-level analyses; its cells remain in the maps (condition <i>cytopenia MF uncertain</i>).</li>
+    <li>inferCNV calls (BM25) were not specific in our analysis and are shown for transparency only.</li>
+  </ul>
+  <h3>Methods in brief</h3>
+  <p>Studies were found with an LLM-assisted search of GEO and CELLxGENE, reads were processed with STARsolo, ambient RNA removed with CellBender and doublets flagged with Scrublet,
+  then each atlas was integrated with scVI. Cell types were curated from markers; donor-level analyses used edgeR/limma pseudobulks and random-effects meta-analysis.</p>
+  <h3>Data sources</h3>
+  <div id="about-studies" class="table-wrap"></div>
+  <p class="muted" id="about-build"></p>
+  <p>Test copy of the explorer: <a href="https://github.com/ad2n15/myeloid-atlas-explorer_test">github.com/ad2n15/myeloid-atlas-explorer_test</a>. The atlases are on Figshare (DOI to be added).
+  Please cite the original studies (accessions above) and the accompanying manuscript when using these data.</p>
+  <h3>How to cite</h3>
+  <p>Dawoud A, Tapper W, Cross N, Rackham O. Stem and progenitor cells of myelodysplastic and overlap neoplasms carry IL-1β and proliferative
+  cytokine-response programmes: a donor-level single-cell meta-analysis. Manuscript in preparation (2026), University of Southampton.
+  Myeloid Atlas Explorer: https://ad2n15.github.io/myeloid-atlas-explorer_test/ — and the original studies listed above.</p>
+  <p class="muted">Licence: code MIT; data CC BY 4.0 (<a href="https://github.com/ad2n15/myeloid-atlas-explorer_test/blob/main/LICENSE-DATA.md">details</a>).</p>
+</section>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
